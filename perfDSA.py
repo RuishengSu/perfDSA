@@ -95,6 +95,14 @@ def get_args():
     parser.add_argument('-m', dest='model_path', default="./models/best_model_ica_top.pt", help='Path to the ICA top segmentation model.')
     parser.add_argument('-d', dest='device', default='cuda', help='Device to run the model on (e.g., "cuda" or "cpu").')
     parser.add_argument('-f', dest='desired_frame_interval', default=250, type=int, help='Desired frame interval in ms for the uniformly-timed sequence.')
+    parser.add_argument(
+        '-b',
+        '--baseline-frames',
+        dest='baseline_frames',
+        default=3,
+        type=int,
+        help='Number of initial pre-contrast frames used for robust per-pixel baseline estimation (default: 3).',
+    )
     return parser.parse_args()
 
 
@@ -110,7 +118,11 @@ if __name__ == '__main__':
     frames = load_and_preprocess_dicom(args.in_dcm, desired_frame_interval=args.desired_frame_interval)  # Returns a uniformly-timed (W,H,N) array of frames
 
     '''Create the DSA object'''
-    dsa = DSASequence(frames, frame_interval=args.desired_frame_interval)
+    dsa = DSASequence(
+        frames,
+        frame_interval=args.desired_frame_interval / 1000.0,
+        baseline_frames=args.baseline_frames,
+    )
 
     '''Sample the Arterial Input Function'''
     (_,aif_mask) = dsa.sample_AIF_from_perfDSA(args.model_path, device=args.device)

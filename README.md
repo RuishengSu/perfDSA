@@ -48,6 +48,12 @@ python perfDSA.py -i data/example.dcm -o out.png -m models/best_model_ica_top.pt
 python perfDSA.py -i data/example.dcm -f 250
 ```
 
+- Set the number of initial pre-contrast frames used for baseline correction:
+
+```
+python perfDSA.py -i data/example.dcm --baseline-frames 3
+```
+
 Options:
 
 - `-i`: Input DICOM file to be processed (required).
@@ -55,6 +61,14 @@ Options:
 - `-m`: Path to the ICA top segmentation model (default: `./models/best_model_ica_top.pt`).
 - `-d`: Device to run the model on (`cuda` or `cpu`, default: `cuda`).
 - `-f`: Desired frame interval in milliseconds for the uniformly-timed sequence (default: `250`).
+- `-b`, `--baseline-frames`: Number of initial frames whose per-pixel median
+  defines the pre-contrast baseline (default: `3`). Use `1` if contrast is
+  already present within the first three resampled frames.
+
+Before deconvolution, perfDSA subtracts this per-pixel baseline from every
+frame. This avoids assuming a fixed background gray level and makes the
+perfusion parameters robust to vendor-specific intensity offsets and
+subtraction preprocessing.
 
 ## Project Structure
 

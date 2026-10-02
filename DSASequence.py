@@ -194,17 +194,30 @@ class DSASequence:
             self.get_perfusion_parameters()
         return self._tmax
 
-    def __init__(self, images: np.ndarray, frame_interval: float):
+    def __init__(
+        self,
+        images: np.ndarray,
+        frame_interval: float,
+        baseline_frames: int = 3,
+    ):
         """ Creates a DSAFile object.
 
         :param images: an (W, H, N) numpy array of uniformly sampled DSA images.
-        :param timestep: the time between two consecutive frames, in seconds.
+        :param frame_interval: time between consecutive frames, in seconds.
+        :param baseline_frames: number of initial pre-contrast frames used to
+            estimate the per-pixel baseline. Their median is used to reduce
+            sensitivity to noise and single-frame subtraction artifacts.
         """
         (w, h, n) = images.shape
+        if frame_interval <= 0:
+            raise ValueError("frame_interval must be positive")
+        if baseline_frames < 1:
+            raise ValueError("baseline_frames must be at least 1")
         self._timestep = frame_interval
         self._time = np.arange(n) * frame_interval
         self._n_images = n
         self._image_size = (w, h)
+        self._baseline_frames = min(baseline_frames, n)
         self._dsa_images_raw = np.moveaxis(images, 2, 0)
         self._create_from_raw_images()
 
@@ -287,10 +300,20 @@ class DSASequence:
         return self._aif
 
     def _preprocess_dsa(self):
-        mod:np.ndarray = self._dsa_images_raw.astype(np.float32)
-        mod = mod / 170  # Adjust range from [0..1]
-        mod = 1 - mod  # inverse dsa image to have positive TICs when contrasts arrive
-        self._dsa_images_mod = mod
+        raw = self._dsa_images_raw.astype(np.float32)
+
+        # Estimate the pre-contrast intensity separately for every pixel.
+        # The previous implementation assumed that the DSA background was
+        # exactly 170 (8-bit), leaving a constant offset whenever a vendor or
+        # preprocessing pipeline used another gray level. Deconvolution turns
+        # that shared offset into an impulse at the first time point, causing
+        # an almost homogeneous Tmax map.
+        baseline = np.median(raw[:self._baseline_frames], axis=0)
+
+        # Contrast-filled vessels are darker in the raw DSA, so baseline - raw
+        # gives positive concentration curves. Keep the historical factor 170
+        # as a common scale; it does not alter curve timing.
+        self._dsa_images_mod = (baseline[np.newaxis, ...] - raw) / 170.0
 
     def calculate_TRF_map(self) -> np.ndarray:
         """ Calculates and returns the Tissue Response Function map. Will be called automatically when requesting any of the perfusion maps.
