@@ -1,19 +1,19 @@
 # Changelog
 
-## v1.1 (unreleased)
+## Unreleased
 
-Corrections found during the Robust-perfDSA work, with tests (`tests/`).
+Corrections found during the Robust-perfDSA work, with tests (`tests/`). None of them changes the published method.
 
-### Changed: the background intensity is estimated per run (previously a fixed 170)
+### Fixed: the background intensity is determined per run again
 
-Concentration is computed as C = 1 − I / background.
+Concentration is computed as C = 1 − I / background. In the published method the background is determined from each
+sequence, but the released code had a fixed value of 170. Any deviation of a run's subtracted background from 170 is
+integrated by the deconvolution as if it were contrast: on a digital phantom, an offset of −2 grey levels raised CBV by
+about 100%, and +2 grey levels drove CBV to zero.
 
-- **v1.0:** the background was hard-coded to 170. Any deviation of a run's subtracted background from 170 is
-  integrated by the deconvolution as if it were contrast. On a digital phantom, an offset of −2 grey levels raised
-  CBV by about 100%; +2 grey levels drove CBV to zero.
-- **Now:** `DSASequence(..., background="auto")` estimates the background from the frames before contrast
-  arrival (`estimate_background`). Arrival is detected on the darkest MinIP pixels, i.e. the arteries.
-- **Legacy behaviour:** `background=170` (also `perfDSA.py -b 170`) reproduces v1.0.
+`DSASequence(..., background="auto")` (the default) determines the background from the frames before contrast arrival
+(`estimate_background`); arrival is detected on the darkest MinIP pixels, i.e. the arteries. A known value can still
+be passed as a number.
 
 ### Fixed: units
 
@@ -29,7 +29,7 @@ Concentration is computed as C = 1 − I / background.
   | CBV | relative, dimensionless |
   | MTT, Tmax | s |
 
-- Compared with v1.0: CBF × 1000, MTT and Tmax ÷ 1000, CBV unchanged.
+- Compared with the previous code: CBF × 1000, MTT and Tmax ÷ 1000, CBV unchanged.
 
 ### Added: block-circulant SVD deconvolution (optional)
 

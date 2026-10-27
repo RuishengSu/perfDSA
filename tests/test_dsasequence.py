@@ -10,7 +10,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from DSASequence import LEGACY_BACKGROUND, DSASequence, estimate_background  # noqa: E402
+from DSASequence import DSASequence, estimate_background  # noqa: E402
+
+FIXED_BACKGROUND = 170.0  # the fixed value the released code used by mistake
 
 DT_MS = 250.0
 MTT_S, CBV_TRUE = 3.0, 0.1
@@ -64,18 +66,18 @@ def test_maps_do_not_depend_on_the_background_level(background):
         np.testing.assert_allclose(get(dsa)[tissue], get(ref)[tissue], rtol=1e-4, atol=1e-9)
 
 
-def test_hard_coded_background_biases_cbv():
-    """Documents the perfDSA <= v1.0 behaviour that motivated the change: a 2-grey-level offset biases CBV."""
+def test_fixed_background_biases_cbv():
+    """Documents why the background must be determined per run: with a fixed value, a 2-grey-level offset biases CBV."""
     images, aif_mask, tissue = synthetic_run(background=168.0)
-    legacy = perfusion(images, aif_mask, LEGACY_BACKGROUND)
+    legacy = perfusion(images, aif_mask, FIXED_BACKGROUND)
     auto = perfusion(images, aif_mask, "auto")
     assert np.median(auto.CBV()[tissue]) == pytest.approx(CBV_TRUE, rel=0.05)
     assert np.median(legacy.CBV()[tissue]) > 1.3 * CBV_TRUE
 
 
-def test_legacy_background_reproduces_v1_concentration():
+def test_given_background_is_used_as_is():
     images, aif_mask, _ = synthetic_run(background=170.0)
-    dsa = perfusion(images, aif_mask, LEGACY_BACKGROUND)
+    dsa = perfusion(images, aif_mask, FIXED_BACKGROUND)
     np.testing.assert_allclose(dsa.TCTC(), 1 - np.moveaxis(images, 2, 0).astype(np.float32) / 170, rtol=1e-6)
 
 

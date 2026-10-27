@@ -48,7 +48,6 @@ def modelfree_deconv(data:np.ndarray, aif:np.ndarray, dt, hct:float=0, rcond:flo
     return i
 
 
-LEGACY_BACKGROUND = 170.0  # background intensity hard-coded in perfDSA <= v1.0
 DECONVOLUTION_METHODS = ("ssvd", "csvd", "osvd")
 OSVD_THRESHOLDS = tuple(float(t) for t in np.geomspace(0.005, 0.6, 24))
 
@@ -300,9 +299,9 @@ class DSASequence:
         :param images: an (W, H, N) numpy array of uniformly sampled DSA images.
         :param frame_interval: the time between two consecutive frames, in milliseconds.
         :param background: zero-contrast intensity of the subtracted images. "auto" (default) estimates it from the
-            frames before contrast arrival (see estimate_background); a number fixes it. perfDSA <= v1.0 used a
-            fixed value of 170 (LEGACY_BACKGROUND).
-        :param deconvolution: "ssvd" (default; truncated SVD of the Volterra convolution matrix, as in v1.0),
+            frames before contrast arrival (see estimate_background); a number fixes it (only if the background
+            is known for the run).
+        :param deconvolution: "ssvd" (default; truncated SVD of the Volterra convolution matrix, as published),
             "csvd" (block-circulant SVD with fixed threshold) or "osvd" (block-circulant SVD with per-pixel
             oscillation-index threshold). Block-circulant SVD is insensitive to tracer delay.
         :param rcond: relative singular-value threshold for "ssvd" and "csvd".
