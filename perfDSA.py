@@ -90,6 +90,34 @@ def load_image(img_path, img_size, desired_frame_interval = 250):
     return img
 
 
+def default_maps_path(out_img: Union[str, Path]) -> Path:
+    """Parameter archive written beside the perfusion figure."""
+    return Path(out_img).with_suffix(".npz")
+
+
+def save_perfusion_maps(
+    path: Union[str, Path],
+    dsa: DSASequence,
+    minip: np.ndarray,
+    source_dcm: Union[str, Path],
+) -> Path:
+    """Write float perfusion arrays next to the figure."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        path,
+        cbv=np.asarray(dsa.CBV(), dtype=np.float32),
+        cbf=np.asarray(dsa.CBF(), dtype=np.float32),
+        mtt=np.asarray(dsa.MTT(), dtype=np.float32),
+        tmax=np.asarray(dsa.Tmax(), dtype=np.float32),
+        aif=np.asarray(dsa.AIF(), dtype=np.float32),
+        time=np.asarray(dsa.Time(), dtype=np.float32),
+        minip=np.asarray(minip),
+        source_dcm=str(source_dcm),
+    )
+    return path
+
+
 def process_dicom(
     in_dcm: Union[str, Path],
     out_img: Union[str, Path] = "./perfusion_parameters.png",
@@ -98,8 +126,14 @@ def process_dicom(
     desired_frame_interval: int = 250,
     baseline_frames: int = 3,
     model: Optional[torch.nn.Module] = None,
+    maps_out: Optional[Union[str, Path]] = None,
+    save_maps: bool = True,
 ) -> Path:
-    """Run perfDSA on one DICOM and write the perfusion parameter figure."""
+    """Run perfDSA on one DICOM and write the perfusion figure and parameter archive.
+
+    The archive is written beside the PNG (same directory and stem, ``.npz``)
+    unless ``maps_out`` is set. Pass ``save_maps=False`` to keep the figure only.
+    """
     in_dcm = Path(in_dcm)
     out_img = Path(out_img)
     out_img.parent.mkdir(parents=True, exist_ok=True)
@@ -150,8 +184,13 @@ def process_dicom(
     fig.suptitle("Perfusion parameters")
     plt.savefig(out_img, dpi=300)
     plt.close(fig)
+    logger.info("Perfusion figure written to {}", out_img)
 
-    logger.info("Perfusion maps written to {}", out_img)
+    if save_maps:
+        maps_path = Path(maps_out) if maps_out is not None else default_maps_path(out_img)
+        save_perfusion_maps(maps_path, dsa, minip, in_dcm)
+        logger.info("Parameter archive written to {}", maps_path)
+
     return out_img
 
 
@@ -170,6 +209,16 @@ def get_args():
         type=int,
         help='Number of initial pre-contrast frames used for robust per-pixel baseline estimation (default: 3).',
     )
+    parser.add_argument(
+        '--maps-out',
+        default=None,
+        help='Parameter archive (.npz). Default: the PNG path with a .npz suffix, in the same directory.',
+    )
+    parser.add_argument(
+        '--no-maps',
+        action='store_true',
+        help='Write the perfusion figure only, without the .npz archive.',
+    )
     return parser.parse_args()
 
 
@@ -183,5 +232,7 @@ if __name__ == '__main__':
         device=args.device,
         desired_frame_interval=args.desired_frame_interval,
         baseline_frames=args.baseline_frames,
+        maps_out=args.maps_out,
+        save_maps=not args.no_maps,
     )
     logger.info("Done!")

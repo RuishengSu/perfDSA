@@ -54,10 +54,21 @@ python perfDSA.py -i data/example.dcm -f 250
 python perfDSA.py -i data/example.dcm --baseline-frames 3
 ```
 
+- A float parameter archive is written beside the PNG (`out.png` -> `out.npz`). Override the path or skip it:
+
+```
+python perfDSA.py -i data/example.dcm -o out.png --maps-out maps/out.npz
+python perfDSA.py -i data/example.dcm -o out.png --no-maps
+```
+
+The archive contains `cbv`, `cbf`, `mtt`, `tmax`, `aif`, and `time` as float32 arrays, plus the MinIP image (`minip`) and the input path (`source_dcm`).
+
 Options:
 
 - `-i`: Input DICOM file to be processed (required).
-- `-o`: Output image path (default: `./perfusion_parameters.png`).
+- `-o`: Output image path (default: `./perfusion_parameters.png`). The parameter archive defaults to the same path with a `.npz` suffix.
+- `--maps-out`: Path of the `.npz` parameter archive. Default: beside the PNG.
+- `--no-maps`: Do not write the `.npz` archive.
 - `-m`: Path to the ICA top segmentation model (default: `./models/best_model_ica_top.pt`).
 - `-d`: Device to run the model on (`cuda` or `cpu`, default: `cuda`).
 - `-f`: Desired frame interval in milliseconds for the uniformly-timed sequence (default: `250`).
