@@ -1,25 +1,46 @@
-import numpy as np
 import time
-from typing import Callable, Optional
+from pathlib import Path
+from typing import Callable, Optional, Union
 
+import numpy as np
 import torch
+import torch.nn.functional as F
+from loguru import logger
 from numpy.linalg import pinv
-
+from PIL import Image
 from skimage.measure import block_reduce
 
-from pathlib import Path
-import torch
-from PIL import Image
-import torch.nn.functional as F
+_MODEL_CACHE: dict[tuple[str, str], torch.nn.Module] = {}
 
 
-def modelfree_deconv(data:np.ndarray, aif:np.ndarray, dt, hct:float=0) -> np.ndarray:
+def _resolve_torch_device(device: Union[str, torch.device] = "cuda") -> torch.device:
+    if isinstance(device, torch.device):
+        if device.type == "cuda" and not torch.cuda.is_available():
+            logger.warning("CUDA requested but not available, using CPU instead.")
+            return torch.device("cpu")
+        return device
+    if str(device).startswith("cuda"):
+        if not torch.cuda.is_available():
+            logger.warning("CUDA requested but not available, using CPU instead.")
+            return torch.device("cpu")
+        return torch.device("cuda:0")
+    return torch.device("cpu")
+
+
+def modelfree_deconv(
+    data: np.ndarray,
+    aif: np.ndarray,
+    dt,
+    hct: float = 0,
+    device: Union[str, torch.device, None] = None,
+) -> np.ndarray:
     """ Non-parametric (model free) deconvolution.
 
     :param data: np.ndarray with shape (N,W,H), containing the Tissue Concentration Time Curve.
     :param aif: np.ndarray with shape (N), containing the Arterial Input Function.
     :param dt: time between frames in seconds.
     :param hct: hematocrit.
+    :param device: optional torch device for the large pixel-wise matmul.
     :return: an (N,W,H) numpy array containing the per-pixel result of deconv(data,aif).
     """
 
@@ -35,15 +56,23 @@ def modelfree_deconv(data:np.ndarray, aif:np.ndarray, dt, hct:float=0) -> np.nda
             a[i, j] = (2 * aif[i - j] + aif[i - j - 1]) / 6 \
                       + (2 * aif[i - j] + aif[i - j + 1]) / 6
 
-    # inverse of the convolution matrix
+    # inverse of the convolution matrix (tiny N x N — stay on CPU)
     a_inv = pinv(a, rcond=0.15)
+    data_flat = data.reshape(len(aif), np.prod(data.shape) // len(aif))
+    scaled = (1.0 / dt) * a_inv
 
-    # impulse response
-    i = np.dot(1 / dt * a_inv,
-               data.reshape(len(aif), np.prod(data.shape) // len(aif)))
-
-    i = i.reshape(data.shape)
-    return i
+    torch_device = _resolve_torch_device(device) if device is not None else torch.device("cpu")
+    use_cuda = torch_device.type == "cuda" and torch.cuda.is_available()
+    if use_cuda:
+        a_t = torch.as_tensor(scaled, dtype=torch.float32, device=torch_device)
+        d_t = torch.as_tensor(data_flat, dtype=torch.float32, device=torch_device)
+        out = (a_t @ d_t).detach().cpu().numpy()
+        backend = f"cuda:{torch_device.index or 0}"
+    else:
+        out = np.dot(scaled, data_flat)
+        backend = "cpu"
+    logger.info("Deconv backend={} pixels={}", backend, data_flat.shape[1])
+    return out.reshape(data.shape)
 
 
 def segment_ica_top(net, img, out_img_path=None, device='cuda'):
@@ -58,6 +87,19 @@ def segment_ica_top(net, img, out_img_path=None, device='cuda'):
         Path(out_img_path).parent.mkdir(parents=True, exist_ok=True)
         mask_pred.save(out_img_path)
     return mask_pred
+
+
+def load_ica_model(model_path: str, device: Union[str, torch.device] = "cuda") -> torch.nn.Module:
+    """Load the ICA-top model once per (path, device), with a process-wide cache."""
+    torch_device = _resolve_torch_device(device)
+    key = (str(Path(model_path).resolve()), str(torch_device))
+    if key in _MODEL_CACHE:
+        logger.info("Model cache hit ({})", key[0])
+        return _MODEL_CACHE[key]
+    model = torch.load(model_path, map_location=torch_device, weights_only=False)
+    _MODEL_CACHE[key] = model
+    logger.info("Model loaded from {} on {}", model_path, torch_device)
+    return model
 
 
 class DSASequence:
@@ -199,6 +241,7 @@ class DSASequence:
         images: np.ndarray,
         frame_interval: float,
         baseline_frames: int = 3,
+        device: Union[str, torch.device] = "cpu",
     ):
         """ Creates a DSAFile object.
 
@@ -207,6 +250,7 @@ class DSASequence:
         :param baseline_frames: number of initial pre-contrast frames used to
             estimate the per-pixel baseline. Their median is used to reduce
             sensitivity to noise and single-frame subtraction artifacts.
+        :param device: preferred device for deconvolution matmul / later AIF sampling.
         """
         (w, h, n) = images.shape
         if frame_interval <= 0:
@@ -218,6 +262,7 @@ class DSASequence:
         self._n_images = n
         self._image_size = (w, h)
         self._baseline_frames = min(baseline_frames, n)
+        self._device = _resolve_torch_device(device)
         self._dsa_images_raw = np.moveaxis(images, 2, 0)
         self._create_from_raw_images()
 
@@ -254,19 +299,18 @@ class DSASequence:
         tmax = block_reduce(tmax, block_size=scale, func=func)
         return cbv, cbf, mtt, tmax
 
-    def sample_AIF_from_perfDSA(self, model_path:str, device: torch.device="cuda") -> tuple[np.ndarray,np.ndarray]:
+    def sample_AIF_from_perfDSA(
+        self,
+        model_path: str,
+        device: Union[str, torch.device] = "cuda",
+        model: Optional[torch.nn.Module] = None,
+    ) -> tuple[np.ndarray, np.ndarray]:
         '''Load the perfDSA segmentation model and create a mask'''
-        if device == "cuda": 
-            if not torch.cuda.is_available():
-                print("CUDA requested but not available, using CPU instead.")
-                device = "cpu"
-            else:
-                device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-        else:
-            device = torch.device("cpu")
-        model = torch.load(model_path, map_location=device, weights_only=False)
-        print(f'Model loaded from {model_path}')
-        mask = segment_ica_top(model, np.expand_dims(self.MINIP(), 0), None, device)  # PIL.Image
+        torch_device = _resolve_torch_device(device)
+        self._device = torch_device
+        if model is None:
+            model = load_ica_model(model_path, torch_device)
+        mask = segment_ica_top(model, np.expand_dims(self.MINIP(), 0), None, torch_device)  # PIL.Image
         mask = np.greater(mask, 128)  # boolean np.ndarray
         return self.sample_AIF_from_mask(mask), mask
 
@@ -321,8 +365,10 @@ class DSASequence:
         :return: a size (N,W,H) numpy array containing the per-pixel Tissue Response Functions.
         """
         time_start = time.time()
-        self._trf_map = modelfree_deconv(self.TCTC(), self.AIF(), self._timestep)
-        print("Calculated TRF map in %.3fs" % (time.time() - time_start))
+        self._trf_map = modelfree_deconv(
+            self.TCTC(), self.AIF(), self._timestep, device=self._device
+        )
+        logger.info("Calculated TRF map in {:.3f}s", time.time() - time_start)
         return self.TRF()
 
     def get_perfusion_parameters(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -349,6 +395,5 @@ class DSASequence:
         # mean transit time in s
         self._mtt = self._cbv / (self._cbf + epsilon)
 
-        print("Calculated perfusion maps in %.3fs" % (time.time() - time_start))
+        logger.info("Calculated perfusion maps in {:.3f}s", time.time() - time_start)
         return self._cbv, self._cbf, self._mtt, self._tmax
-
